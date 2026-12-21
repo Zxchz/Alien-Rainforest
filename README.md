@@ -1,12 +1,12 @@
 <div align="center">
 
-# Alien Reinforced
+# Alien Rainforest
 
 **A small file. A whole alien rainforest.**
 
 Fly through a procedural WebGPU world of luminous plants, stone arches, drifting creatures, a crashed spacecraft, and an ancient shrine.
 
-[**Explore the rainforest ↗**](https://zacharykrivis.com/alien-reinforced) · [The original prompt](PROMPT.md) · [Inspiration](#inspiration)
+[**Explore the rainforest ↗**](https://zacharykrivis.com/alien-rainforest) · [The original prompt](PROMPT.md) · [Inspiration](#inspiration)
 
 </div>
 
@@ -14,7 +14,7 @@ Fly through a procedural WebGPU world of luminous plants, stone arches, drifting
 
 ## Enter the world
 
-Open the [live experience](https://zacharykrivis.com/alien-reinforced) in a desktop browser with WebGPU and a compatible GPU, or download `index.html` and open it directly. Give the world a moment to generate, then click the scene to look around.
+Open the [live experience](https://zacharykrivis.com/alien-rainforest) in a desktop browser with WebGPU and a compatible GPU, or download `index.html` and open it directly. Give the world a moment to generate, then click the scene to look around.
 
 | Control | Action |
 | --- | --- |

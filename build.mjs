@@ -69,7 +69,7 @@ const minRes = await minify(rawJs, {
 
 const css = `*{margin:0;padding:0;box-sizing:border-box}html,body{width:100%;height:100%;overflow:hidden;background:#0e071c;font-family:system-ui,-apple-system,sans-serif;color:#f6e7d3}canvas{display:block;width:100vw;height:100vh;cursor:crosshair}#hud{position:fixed;left:18px;bottom:16px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;opacity:.72;pointer-events:none;text-shadow:0 1px 6px rgba(0,0,0,.8);transition:opacity .6s}#hud.hide{opacity:0}`;
 
-const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Alien Reinforced</title><style>${css}</style></head><body><canvas id="c"></canvas><div id="hud">Click to look · WASD move · Q/E down/up · Shift boost · Esc release</div><script>${minRes.code}</script></body></html>`;
+const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Alien Rainforest</title><style>${css}</style></head><body><canvas id="c"></canvas><div id="hud">Click to look · WASD move · Q/E down/up · Shift boost · Esc release</div><script>${minRes.code}</script></body></html>`;
 
 fs.writeFileSync(outHtml, html);
 
