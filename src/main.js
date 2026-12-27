@@ -49,9 +49,6 @@ async function init() {
 
   const hw = w >> 1, hh = h >> 1;
 
-  // Compile world geometry once
-  const world = buildWorldData();
-
   function makeMesh(baked) {
     const vb = device.createBuffer({ size: Math.max(16, baked.vertices.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     if (baked.vertices.byteLength) device.queue.writeBuffer(vb, 0, baked.vertices);
@@ -255,6 +252,156 @@ async function init() {
     entries: [{ binding: 0, resource: { buffer: uBufMain } }],
   });
 
+  // Vertex buffer layout matching geom.js (12 floats = 48 bytes)
+  const vbl = [{
+    arrayStride: VSTRIDE * 4,
+    attributes: [
+      { shaderLocation: 0, offset: 0, format: 'float32x3' },
+      { shaderLocation: 1, offset: 12, format: 'float32x3' },
+      { shaderLocation: 2, offset: 24, format: 'float32x2' },
+      { shaderLocation: 3, offset: 32, format: 'float32x4' },
+    ],
+  }];
+
+  const scenePL = device.createPipelineLayout({ bindGroupLayouts: [sceneBGL, instBGL] });
+  const sceneOnlyPL = device.createPipelineLayout({ bindGroupLayouts: [sceneBGL] });
+  const shadowPL = device.createPipelineLayout({ bindGroupLayouts: [shadowBGL, instBGL] });
+  const volPL = device.createPipelineLayout({ bindGroupLayouts: [sceneBGL, volBGL] });
+  const bloomPL = device.createPipelineLayout({ bindGroupLayouts: [bloomBGL] });
+  const compPL = device.createPipelineLayout({ bindGroupLayouts: [compBGL] });
+
+  // Pipelines compile in the background while the world is built, then startup waits for all of them
+  const compiling = [];
+  function makePipeline(desc) {
+    const slot = { pipeline: null };
+    compiling.push(device.createRenderPipelineAsync(desc).then((p) => { slot.pipeline = p; }));
+    return slot;
+  }
+  function makeMod(code) { return device.createShaderModule({ code }); }
+  const smShadow = makeMod(SHADOW_WGSL);
+  const smTerrain = makeMod(TERRAIN_WGSL);
+  const smBark = makeMod(BARK_WGSL);
+  const smFoliage = makeMod(FOLIAGE_WGSL);
+  const smVine = makeMod(VINE_WGSL);
+  const smMush = makeMod(MUSHROOM_WGSL);
+  const smCrys = makeMod(CRYSTAL_WGSL);
+  const smShip = makeMod(SHIP_WGSL);
+  const smMono = makeMod(MONO_WGSL);
+  const smManta = makeMod(MANTA_WGSL);
+  const smWater = makeMod(WATER_WGSL);
+  const smSky = makeMod(SKY_WGSL);
+  const smPart = makeMod(PARTICLE_WGSL);
+  const smVol = makeMod(VOL_WGSL);
+  const smShaft = makeMod(SHAFT_WGSL);
+  const smBloom = makeMod(BLOOM_WGSL);
+  const smComp = makeMod(COMP_WGSL);
+
+  function mkPipe(mod, vsEntry, fsEntry, sampleCount, opts = {}) {
+    return makePipeline({
+      layout: scenePL,
+      vertex: { module: mod, entryPoint: vsEntry, buffers: vbl },
+      fragment: {
+        module: mod,
+        entryPoint: fsEntry,
+        targets: [{ format: 'rgba16float', blend: opts.blend }],
+      },
+      primitive: { topology: 'triangle-list', cullMode: opts.cull || 'back', frontFace: 'ccw' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: opts.dWrite ?? true, depthCompare: opts.dCmp || 'less' },
+      multisample: { count: sampleCount, alphaToCoverageEnabled: Boolean(opts.a2c && sampleCount > 1) },
+    });
+  }
+  function mkShadowPipe(vsEntry, cull = 'back') {
+    return makePipeline({
+      layout: shadowPL,
+      vertex: { module: smShadow, entryPoint: vsEntry, buffers: vbl },
+      primitive: { topology: 'triangle-list', cullMode: cull },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 2, depthBiasSlopeScale: 2.0 },
+    });
+  }
+  const pShadow = mkShadowPipe('vsShadow', 'none');
+  const pShadowSway = mkShadowPipe('vsShadowSway', 'none');
+
+  const blendAlpha = {
+    color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+    alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+  };
+  const blendAdd = {
+    color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
+    alpha: { srcFactor: 'zero', dstFactor: 'one', operation: 'add' },
+  };
+
+  function makeSceneSet(sc) {
+    return {
+      terrain: mkPipe(smTerrain, 'vs', 'fs', sc, { cull: 'none' }),
+      bark: mkPipe(smBark, 'vs', 'fs', sc),
+      foliage: mkPipe(smFoliage, 'vs', 'fs', sc, { cull: 'none', a2c: true }),
+      vine: mkPipe(smVine, 'vs', 'fs', sc, { cull: 'none' }),
+      mush: mkPipe(smMush, 'vs', 'fs', sc, { cull: 'none' }),
+      crysRock: mkPipe(smCrys, 'vs', 'fsRock', sc, { cull: 'none' }),
+      crysGlow: mkPipe(smCrys, 'vs', 'fsCrystal', sc),
+      outcropGlow: mkPipe(smCrys, 'vsStatic', 'fsCrystal', sc),
+      shipHull: mkPipe(smShip, 'vs', 'fsHull', sc, { cull: 'none' }),
+      shipGrowth: mkPipe(smShip, 'vs', 'fsGrowth', sc, { cull: 'none' }),
+      mono: mkPipe(smMono, 'vs', 'fs', sc),
+      monoHalo: mkPipe(smMono, 'vsHalo', 'fs', sc),
+      waterfall: mkPipe(smMono, 'vs', 'fsWaterfall', sc, { cull: 'none', blend: blendAlpha, dWrite: false }),
+      manta: mkPipe(smManta, 'vs', 'fs', sc, { cull: 'none' }),
+      water: mkPipe(smWater, 'vs', 'fs', sc, { cull: 'none', blend: blendAlpha, dWrite: false }),
+      sky: makePipeline({
+        layout: sceneOnlyPL,
+        vertex: { module: smSky, entryPoint: 'vs' },
+        fragment: { module: smSky, entryPoint: 'fs', targets: [{ format: 'rgba16float' }] },
+        depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'less-equal' },
+        multisample: { count: sc },
+      }),
+    };
+  }
+  const pipesMain = makeSceneSet(MSAA);
+  const pipesRefl = makeSceneSet(1);
+
+  function mkPartPipe(vsEntry, blend) {
+    return makePipeline({
+      layout: sceneOnlyPL,
+      vertex: { module: smPart, entryPoint: vsEntry },
+      fragment: { module: smPart, entryPoint: 'fs', targets: [{ format: 'rgba16float', blend }] },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'less' },
+      multisample: { count: MSAA },
+    });
+  }
+  const pSpore = mkPartPipe('vsSpore', blendAdd);
+  const pInsect = mkPartPipe('vsInsect', blendAdd);
+  const pLeaf = mkPartPipe('vsLeaf', blendAlpha);
+  const pMist = mkPartPipe('vsMist', blendAlpha);
+  const pShaft = mkPipe(smShaft, 'vs', 'fs', MSAA, { cull: 'none', blend: blendAdd, dWrite: false });
+
+  const pVolMarch = makePipeline({
+    layout: volPL,
+    vertex: { module: smVol, entryPoint: 'vs' },
+    fragment: { module: smVol, entryPoint: 'fsMarch', targets: [{ format: 'rgba16float' }] },
+  });
+  const pVolBlur = makePipeline({
+    layout: volPL,
+    vertex: { module: smVol, entryPoint: 'vs' },
+    fragment: { module: smVol, entryPoint: 'fsBlur', targets: [{ format: 'rgba16float' }] },
+  });
+  const pBloomDown = makePipeline({
+    layout: bloomPL,
+    vertex: { module: smBloom, entryPoint: 'vs' },
+    fragment: { module: smBloom, entryPoint: 'fsDown', targets: [{ format: 'rgba16float' }] },
+  });
+  const pBloomUp = makePipeline({
+    layout: bloomPL,
+    vertex: { module: smBloom, entryPoint: 'vs' },
+    fragment: { module: smBloom, entryPoint: 'fsUp', targets: [{ format: 'rgba16float', blend: blendAdd }] },
+  });
+  const pComp = makePipeline({
+    layout: compPL,
+    vertex: { module: smComp, entryPoint: 'vs' },
+    fragment: { module: smComp, entryPoint: 'fs', targets: [{ format: canvasFmt }] },
+  });
+
+  // Compile world geometry once
+  const world = buildWorldData();
   // Upload meshes & instance buffers
   const mTerrain = makeMesh(world.terrain);
   const mWater = makeMesh(world.water);
@@ -329,147 +476,7 @@ async function init() {
   const iCoverBroad = makeInst(world.inst.coverBroad.data, world.inst.coverBroad.count, instBGL);
   const iMantas = makeInst(world.inst.mantas.data, world.inst.mantas.count, instBGL);
   const iShafts = makeInst(world.inst.shafts.data, world.inst.shafts.count, instBGL);
-
-  // Vertex buffer layout matching geom.js (12 floats = 48 bytes)
-  const vbl = [{
-    arrayStride: VSTRIDE * 4,
-    attributes: [
-      { shaderLocation: 0, offset: 0, format: 'float32x3' },
-      { shaderLocation: 1, offset: 12, format: 'float32x3' },
-      { shaderLocation: 2, offset: 24, format: 'float32x2' },
-      { shaderLocation: 3, offset: 32, format: 'float32x4' },
-    ],
-  }];
-
-  const scenePL = device.createPipelineLayout({ bindGroupLayouts: [sceneBGL, instBGL] });
-  const sceneOnlyPL = device.createPipelineLayout({ bindGroupLayouts: [sceneBGL] });
-  const shadowPL = device.createPipelineLayout({ bindGroupLayouts: [shadowBGL, instBGL] });
-  const volPL = device.createPipelineLayout({ bindGroupLayouts: [sceneBGL, volBGL] });
-  const bloomPL = device.createPipelineLayout({ bindGroupLayouts: [bloomBGL] });
-  const compPL = device.createPipelineLayout({ bindGroupLayouts: [compBGL] });
-
-  function makeMod(code) { return device.createShaderModule({ code }); }
-  const smShadow = makeMod(SHADOW_WGSL);
-  const smTerrain = makeMod(TERRAIN_WGSL);
-  const smBark = makeMod(BARK_WGSL);
-  const smFoliage = makeMod(FOLIAGE_WGSL);
-  const smVine = makeMod(VINE_WGSL);
-  const smMush = makeMod(MUSHROOM_WGSL);
-  const smCrys = makeMod(CRYSTAL_WGSL);
-  const smShip = makeMod(SHIP_WGSL);
-  const smMono = makeMod(MONO_WGSL);
-  const smManta = makeMod(MANTA_WGSL);
-  const smWater = makeMod(WATER_WGSL);
-  const smSky = makeMod(SKY_WGSL);
-  const smPart = makeMod(PARTICLE_WGSL);
-  const smVol = makeMod(VOL_WGSL);
-  const smShaft = makeMod(SHAFT_WGSL);
-  const smBloom = makeMod(BLOOM_WGSL);
-  const smComp = makeMod(COMP_WGSL);
-
-  function mkPipe(mod, vsEntry, fsEntry, sampleCount, opts = {}) {
-    return device.createRenderPipeline({
-      layout: scenePL,
-      vertex: { module: mod, entryPoint: vsEntry, buffers: vbl },
-      fragment: {
-        module: mod,
-        entryPoint: fsEntry,
-        targets: [{ format: 'rgba16float', blend: opts.blend }],
-      },
-      primitive: { topology: 'triangle-list', cullMode: opts.cull || 'back', frontFace: 'ccw' },
-      depthStencil: { format: 'depth32float', depthWriteEnabled: opts.dWrite ?? true, depthCompare: opts.dCmp || 'less' },
-      multisample: { count: sampleCount, alphaToCoverageEnabled: Boolean(opts.a2c && sampleCount > 1) },
-    });
-  }
-  function mkShadowPipe(vsEntry, cull = 'back') {
-    return device.createRenderPipeline({
-      layout: shadowPL,
-      vertex: { module: smShadow, entryPoint: vsEntry, buffers: vbl },
-      primitive: { topology: 'triangle-list', cullMode: cull },
-      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 2, depthBiasSlopeScale: 2.0 },
-    });
-  }
-  const pShadow = mkShadowPipe('vsShadow', 'none');
-  const pShadowSway = mkShadowPipe('vsShadowSway', 'none');
-
-  const blendAlpha = {
-    color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-    alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-  };
-  const blendAdd = {
-    color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
-    alpha: { srcFactor: 'zero', dstFactor: 'one', operation: 'add' },
-  };
-
-  function makeSceneSet(sc) {
-    return {
-      terrain: mkPipe(smTerrain, 'vs', 'fs', sc, { cull: 'none' }),
-      bark: mkPipe(smBark, 'vs', 'fs', sc),
-      foliage: mkPipe(smFoliage, 'vs', 'fs', sc, { cull: 'none', a2c: true }),
-      vine: mkPipe(smVine, 'vs', 'fs', sc, { cull: 'none' }),
-      mush: mkPipe(smMush, 'vs', 'fs', sc, { cull: 'none' }),
-      crysRock: mkPipe(smCrys, 'vs', 'fsRock', sc, { cull: 'none' }),
-      crysGlow: mkPipe(smCrys, 'vs', 'fsCrystal', sc),
-      outcropGlow: mkPipe(smCrys, 'vsStatic', 'fsCrystal', sc),
-      shipHull: mkPipe(smShip, 'vs', 'fsHull', sc, { cull: 'none' }),
-      shipGrowth: mkPipe(smShip, 'vs', 'fsGrowth', sc, { cull: 'none' }),
-      mono: mkPipe(smMono, 'vs', 'fs', sc),
-      monoHalo: mkPipe(smMono, 'vsHalo', 'fs', sc),
-      waterfall: mkPipe(smMono, 'vs', 'fsWaterfall', sc, { cull: 'none', blend: blendAlpha, dWrite: false }),
-      manta: mkPipe(smManta, 'vs', 'fs', sc, { cull: 'none' }),
-      water: mkPipe(smWater, 'vs', 'fs', sc, { cull: 'none', blend: blendAlpha, dWrite: false }),
-      sky: device.createRenderPipeline({
-        layout: sceneOnlyPL,
-        vertex: { module: smSky, entryPoint: 'vs' },
-        fragment: { module: smSky, entryPoint: 'fs', targets: [{ format: 'rgba16float' }] },
-        depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'less-equal' },
-        multisample: { count: sc },
-      }),
-    };
-  }
-  const pipesMain = makeSceneSet(MSAA);
-  const pipesRefl = makeSceneSet(1);
-
-  function mkPartPipe(vsEntry, blend) {
-    return device.createRenderPipeline({
-      layout: sceneOnlyPL,
-      vertex: { module: smPart, entryPoint: vsEntry },
-      fragment: { module: smPart, entryPoint: 'fs', targets: [{ format: 'rgba16float', blend }] },
-      depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'less' },
-      multisample: { count: MSAA },
-    });
-  }
-  const pSpore = mkPartPipe('vsSpore', blendAdd);
-  const pInsect = mkPartPipe('vsInsect', blendAdd);
-  const pLeaf = mkPartPipe('vsLeaf', blendAlpha);
-  const pMist = mkPartPipe('vsMist', blendAlpha);
-  const pShaft = mkPipe(smShaft, 'vs', 'fs', MSAA, { cull: 'none', blend: blendAdd, dWrite: false });
-
-  const pVolMarch = device.createRenderPipeline({
-    layout: volPL,
-    vertex: { module: smVol, entryPoint: 'vs' },
-    fragment: { module: smVol, entryPoint: 'fsMarch', targets: [{ format: 'rgba16float' }] },
-  });
-  const pVolBlur = device.createRenderPipeline({
-    layout: volPL,
-    vertex: { module: smVol, entryPoint: 'vs' },
-    fragment: { module: smVol, entryPoint: 'fsBlur', targets: [{ format: 'rgba16float' }] },
-  });
-  const pBloomDown = device.createRenderPipeline({
-    layout: bloomPL,
-    vertex: { module: smBloom, entryPoint: 'vs' },
-    fragment: { module: smBloom, entryPoint: 'fsDown', targets: [{ format: 'rgba16float' }] },
-  });
-  const pBloomUp = device.createRenderPipeline({
-    layout: bloomPL,
-    vertex: { module: smBloom, entryPoint: 'vs' },
-    fragment: { module: smBloom, entryPoint: 'fsUp', targets: [{ format: 'rgba16float', blend: blendAdd }] },
-  });
-  const pComp = device.createRenderPipeline({
-    layout: compPL,
-    vertex: { module: smComp, entryPoint: 'vs' },
-    fragment: { module: smComp, entryPoint: 'fs', targets: [{ format: canvasFmt }] },
-  });
+  await Promise.all(compiling);
 
   // Timestamp query ring buffer: GPU records EVERY frame with ZERO mapAsync/closures during the 60s run!
   const TS_COUNT = 2; // frame start, frame end
@@ -618,13 +625,13 @@ async function init() {
   }
 
   function renderSceneGeometry(pass, pipes, isRefl) {
-    pass.setPipeline(pipes.terrain); draw(pass, mTerrain, iIdentity);
-    pass.setPipeline(pipes.bark);
+    pass.setPipeline(pipes.terrain.pipeline); draw(pass, mTerrain, iIdentity);
+    pass.setPipeline(pipes.bark.pipeline);
     draw(pass, mHeroABark, iHeroA); draw(pass, mHeroBBark, iHeroB);
     draw(pass, mGiantBark, iGiants);
     draw(pass, mStdABark, iStdA); draw(pass, mStdBBark, iStdB);
     if (iLogs.count) draw(pass, mLog, iLogs);
-    pass.setPipeline(pipes.foliage);
+    pass.setPipeline(pipes.foliage.pipeline);
     draw(pass, mHeroALeaf, iHeroA); draw(pass, mHeroBLeaf, iHeroB);
     draw(pass, mGiantLeaf, iGiants);
     draw(pass, mStdALeaf, iStdA); draw(pass, mStdBLeaf, iStdB);
@@ -633,48 +640,48 @@ async function init() {
       draw(pass, mCover, iCover); draw(pass, mCoverBroad, iCoverBroad); draw(pass, mFlower, iFlowers);
       if (iLilies.count) draw(pass, mLily, iLilies);
     }
-    pass.setPipeline(pipes.vine);
+    pass.setPipeline(pipes.vine.pipeline);
     if (mHeroAVine.count) draw(pass, mHeroAVine, iHeroA);
     if (mHeroBVine.count) draw(pass, mHeroBVine, iHeroB);
     if (mGiantVine.count) draw(pass, mGiantVine, iGiants);
     if (mStdAVine.count) draw(pass, mStdAVine, iStdA);
     if (mStdBVine.count) draw(pass, mStdBVine, iStdB);
     draw(pass, mArch1Vine, iArch1); draw(pass, mArch2Vine, iArch2);
-    pass.setPipeline(pipes.terrain);
+    pass.setPipeline(pipes.terrain.pipeline);
     draw(pass, mArch1Stone, iArch1); draw(pass, mArch2Stone, iArch2);
     draw(pass, mRock, iRocks);
     if (iShelves.count) draw(pass, mShelfStone, iShelves);
-    pass.setPipeline(pipes.crysRock);
+    pass.setPipeline(pipes.crysRock.pipeline);
     if (iCrysA.count) draw(pass, mCrysRockA, iCrysA);
     if (iCrysB.count) draw(pass, mCrysRockB, iCrysB);
     if (iCrysC.count) draw(pass, mCrysRockC, iCrysC);
-    pass.setPipeline(pipes.crysGlow);
+    pass.setPipeline(pipes.crysGlow.pipeline);
     if (iCrysA.count) draw(pass, mCrysGlowA, iCrysA);
     if (iCrysB.count) draw(pass, mCrysGlowB, iCrysB);
     if (iCrysC.count) draw(pass, mCrysGlowC, iCrysC);
-    pass.setPipeline(pipes.terrain); draw(pass, mOutcropRock, iOutcrops);
-    pass.setPipeline(pipes.outcropGlow); draw(pass, mOutcropGlow, iOutcrops);
-    pass.setPipeline(pipes.mush); draw(pass, mMushA, iMushA); draw(pass, mMushB, iMushB);
-    pass.setPipeline(pipes.shipHull); draw(pass, mShipHull, iShip);
-    pass.setPipeline(pipes.shipGrowth); draw(pass, mShipGrowth, iShip);
-    pass.setPipeline(pipes.mono); draw(pass, mMonoStone, iMono);
-    if (mMonoHalo.count) { pass.setPipeline(pipes.monoHalo); draw(pass, mMonoHalo, iMono); }
-    if (mMonoVines.count) { pass.setPipeline(pipes.vine); draw(pass, mMonoVines, iMono); }
-    pass.setPipeline(pipes.manta); draw(pass, mManta, iMantas);
+    pass.setPipeline(pipes.terrain.pipeline); draw(pass, mOutcropRock, iOutcrops);
+    pass.setPipeline(pipes.outcropGlow.pipeline); draw(pass, mOutcropGlow, iOutcrops);
+    pass.setPipeline(pipes.mush.pipeline); draw(pass, mMushA, iMushA); draw(pass, mMushB, iMushB);
+    pass.setPipeline(pipes.shipHull.pipeline); draw(pass, mShipHull, iShip);
+    pass.setPipeline(pipes.shipGrowth.pipeline); draw(pass, mShipGrowth, iShip);
+    pass.setPipeline(pipes.mono.pipeline); draw(pass, mMonoStone, iMono);
+    if (mMonoHalo.count) { pass.setPipeline(pipes.monoHalo.pipeline); draw(pass, mMonoHalo, iMono); }
+    if (mMonoVines.count) { pass.setPipeline(pipes.vine.pipeline); draw(pass, mMonoVines, iMono); }
+    pass.setPipeline(pipes.manta.pipeline); draw(pass, mManta, iMantas);
 
     // Sky fills background pixels cleanly
-    pass.setPipeline(pipes.sky);
+    pass.setPipeline(pipes.sky.pipeline);
     pass.draw(3);
 
     // Translucent waterfalls & stream water (only water in main pass!)
-    pass.setPipeline(pipes.waterfall); draw(pass, mMonoFall, iMono);
+    pass.setPipeline(pipes.waterfall.pipeline); draw(pass, mMonoFall, iMono);
     if (!isRefl) {
-      pass.setPipeline(pipes.water); draw(pass, mWater, iIdentity);
-      pass.setPipeline(pShaft); draw(pass, mShaft, iShafts);
-      pass.setPipeline(pMist); pass.draw(6, world.counts.mistCount);
-      pass.setPipeline(pSpore); pass.draw(6, world.counts.sporeCount);
-      pass.setPipeline(pInsect); pass.draw(6, world.counts.insectCount);
-      pass.setPipeline(pLeaf); pass.draw(6, world.counts.leafCount);
+      pass.setPipeline(pipes.water.pipeline); draw(pass, mWater, iIdentity);
+      pass.setPipeline(pShaft.pipeline); draw(pass, mShaft, iShafts);
+      pass.setPipeline(pMist.pipeline); pass.draw(6, world.counts.mistCount);
+      pass.setPipeline(pSpore.pipeline); pass.draw(6, world.counts.sporeCount);
+      pass.setPipeline(pInsect.pipeline); pass.draw(6, world.counts.insectCount);
+      pass.setPipeline(pLeaf.pipeline); pass.draw(6, world.counts.leafCount);
     }
   }
 
@@ -719,7 +726,7 @@ async function init() {
     sPassDesc.timestampWrites = recordTS ? sTSWrite : undefined;
     const sPass = enc.beginRenderPass(sPassDesc);
     sPass.setBindGroup(0, shadowBG);
-    sPass.setPipeline(pShadow);
+    sPass.setPipeline(pShadow.pipeline);
     draw(sPass, mTerrain, iIdentity);
     draw(sPass, mArch1Stone, iArch1); draw(sPass, mArch2Stone, iArch2);
     draw(sPass, mShipHull, iShip); draw(sPass, mMonoStone, iMono);
@@ -730,7 +737,7 @@ async function init() {
     draw(sPass, mRock, iRocks);
     if (iShelves.count) draw(sPass, mShelfStone, iShelves);
     if (iLogs.count) draw(sPass, mLog, iLogs);
-    sPass.setPipeline(pShadowSway);
+    sPass.setPipeline(pShadowSway.pipeline);
     draw(sPass, mHeroABark, iHeroA); draw(sPass, mHeroBBark, iHeroB);
     draw(sPass, mGiantBark, iGiants);
     draw(sPass, mStdABark, iStdA); draw(sPass, mStdBBark, iStdB);
@@ -753,14 +760,14 @@ async function init() {
 
     // 4. Half-res volumetric god-rays raymarch + bilateral blur
     const vmPass = enc.beginRenderPass(vmPassDesc);
-    vmPass.setPipeline(pVolMarch);
+    vmPass.setPipeline(pVolMarch.pipeline);
     vmPass.setBindGroup(0, sceneBG);
     vmPass.setBindGroup(1, volMarchBG);
     vmPass.draw(3);
     vmPass.end();
 
     const vbPass = enc.beginRenderPass(vbPassDesc);
-    vbPass.setPipeline(pVolBlur);
+    vbPass.setPipeline(pVolBlur.pipeline);
     vbPass.setBindGroup(0, sceneBG);
     vbPass.setBindGroup(1, volBlurBG);
     vbPass.draw(3);
@@ -769,14 +776,14 @@ async function init() {
     // 5. Bloom mip downsample + additive tent upsample
     for (let i = 0; i < BLOOM_LEVELS; i++) {
       const bp = enc.beginRenderPass(bloomDownPassDesc[i]);
-      bp.setPipeline(pBloomDown);
+      bp.setPipeline(pBloomDown.pipeline);
       bp.setBindGroup(0, bloomDownBG[i]);
       bp.draw(3);
       bp.end();
     }
     for (let i = 0; i < bloomUpBG.length; i++) {
       const bp = enc.beginRenderPass(bloomUpPassDesc[i]);
-      bp.setPipeline(pBloomUp);
+      bp.setPipeline(pBloomUp.pipeline);
       bp.setBindGroup(0, bloomUpBG[i].bg);
       bp.draw(3);
       bp.end();
@@ -786,7 +793,7 @@ async function init() {
     cColorAtt[0].view = ctx.getCurrentTexture().createView();
     cPassDesc.timestampWrites = recordTS ? cTSWrite : undefined;
     const cPass = enc.beginRenderPass(cPassDesc);
-    cPass.setPipeline(pComp);
+    cPass.setPipeline(pComp.pipeline);
     cPass.setBindGroup(0, compBG);
     cPass.draw(3);
     cPass.end();

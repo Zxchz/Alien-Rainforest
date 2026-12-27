@@ -33,7 +33,7 @@ This is an exploratory graphics demo designed for a desktop keyboard and mouse. 
 
 The world is drawn directly with WebGPU and WGSL, without a 3D engine or external models or textures. The trees, terrain, plants, creatures, lighting, and set pieces are generated in code. The playable deliverable is a single self-contained HTML file; these screenshots are documentation only.
 
-The current minified `index.html` is **120,040 bytes** (about **117.23 KiB**). To change and rebuild it, install Node.js and run `npm ci`, then `node build.mjs`. Readable source modules live in `src/`.
+The current minified `index.html` is **120,279 bytes** (about **117.46 KiB**). To change and rebuild it, install Node.js and run `npm ci`, then `node build.mjs`. Readable source modules live in `src/`.
 
 ## A prompt engineering experiment
 
